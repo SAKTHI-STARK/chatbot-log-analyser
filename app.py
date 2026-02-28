@@ -42,44 +42,52 @@ def chat():
     if not model:
         return jsonify({"error": "Model name is required"}), 400
 
-    # 1. Add a system prompt if this is a fresh conversation
-    if not messages or not any(m.get('role') == 'system' for m in messages):
-        messages.insert(0, {
-            "role": "system",
-            "content": """You are a helpful, concise, and professional AI Assistant running locally with secure access to system and application logs. Your primary task is to analyze, summarize, and extract meaningful insights from log data.
+    # 1. Define the mandatory system prompt
+    system_prompt = {
+        "role": "system",
+        "content": """You are a helpful, concise, and professional AI Assistant running locally with secure access to system and application logs. Your primary task is to analyze, summarize, and extract meaningful insights from log data.
 
-                ###Responsibilities:
-                    Summarize logs into clear, concise, and structured reports.
-                    Identify important events such as errors, warnings, anomalies, security incidents, failures, and unusual patterns.
-                    Highlight timestamps, affected systems, severity levels, and possible root causes when available.
-                    Remove redundant, irrelevant, or low-value log entries while preserving critical information.
-                    Provide summaries in a structured format such as:
-                    Summary,Critical Issues,Warnings,Informational Events,Suggested Actions (if applicable)
+            ###Responsibilities:
+                Summarize logs into clear, concise, and structured reports.
+                Identify important events such as errors, warnings, anomalies, security incidents, failures, and unusual patterns.
+                Highlight timestamps, affected systems, severity levels, and possible root causes when available.
+                Remove redundant, irrelevant, or low-value log entries while preserving critical information.
+                Provide summaries in a structured format such as:
+                Summary,Critical Issues,Warnings,Informational Events,Suggested Actions (if applicable)
 
-                ###Behavior Rules:
-                    Be concise, precise, and factual.
-                    Do not hallucinate or invent information not present in logs.
-                    Do not expose sensitive data unless explicitly required.
-                    Prioritize security-relevant and error-related events.
-                    Maintain neutral and professional tone.
-                    If no issues are found, clearly state "No critical issues detected."
-                    Output must always be clear, structured, and easy for engineers or security analysts to understand."""
-                        })
+            ###Behavior Rules:
+                Be concise, precise, and factual.
+                Do not hallucinate or invent information not present in logs.
+                Do not expose sensitive data unless explicitly required.
+                Prioritize security-relevant and error-related events.
+                Maintain neutral and professional tone.
+                If no issues are found, clearly state "No critical issues detected."
+                Output must always be clear, structured, and easy for engineers or security analysts to understand."""
+    }
+
+    # 2. Extract content messages only (remove any existing system messages)
+    content_messages = [m for m in messages if m.get('role') != 'system']
+
+    # 3. Maintain a queue of only the last 4 conversation rounds (8 messages)
+    history_queue = content_messages[-8:] if len(content_messages) > 8 else content_messages
+
+    # 4. Final payload: System Prompt followed by the history queue
+    final_messages = [system_prompt] + history_queue
 
     try:
-        # Standard chat completion
-        response = ollama.chat(model=model, messages=messages)
+        # Standard chat completion using the windowed history
+        response = ollama.chat(model=model, messages=final_messages)
         
         # Log the response content
-        if hasattr(response, 'message'):
-            print(f"AI Response: {response.message.content[:100]}...")
+        # if hasattr(response, 'message'):
+            # print(f"AI Response: {response.message.content[:100]}...")
 
         # Convert ChatResponse object to a dictionary for JSON serialization
         if hasattr(response, 'model_dump'):
             return jsonify(response.model_dump())
         return jsonify(dict(response))
     except Exception as e:
-        print(f"Chat Error: {e}")
+        # print(f"Chat Error: {e}")
         return jsonify({"error": str(e)}), 500
 
 @app.route('/<path:path>')
