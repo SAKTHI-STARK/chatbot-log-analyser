@@ -1,5 +1,4 @@
-import os
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
 import ollama
 
@@ -71,24 +70,20 @@ def chat():
     # 3. Maintain a queue of only the last 4 conversation rounds (8 messages)
     history_queue = content_messages[-8:] if len(content_messages) > 8 else content_messages
 
-    # 4. Final payload: System Prompt followed by the history queue
     final_messages = [system_prompt] + history_queue
 
-    try:
-        # Standard chat completion using the windowed history
-        response = ollama.chat(model=model, messages=final_messages)
-        
-        # Log the response content
-        # if hasattr(response, 'message'):
-            # print(f"AI Response: {response.message.content[:100]}...")
+    def generate():
+        try:
+            # Enable streaming
+            stream = ollama.chat(model=model, messages=final_messages, stream=True)
+            for chunk in stream:
+                if 'message' in chunk and 'content' in chunk['message']:
+                    # Extract the content and yield it
+                    yield chunk['message']['content']
+        except Exception as e:
+            yield f"Error during stream: {str(e)}"
 
-        # Convert ChatResponse object to a dictionary for JSON serialization
-        if hasattr(response, 'model_dump'):
-            return jsonify(response.model_dump())
-        return jsonify(dict(response))
-    except Exception as e:
-        # print(f"Chat Error: {e}")
-        return jsonify({"error": str(e)}), 500
+    return Response(generate(), mimetype='text/plain')
 
 @app.route('/<path:path>')
 def static_proxy(path):
