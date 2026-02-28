@@ -132,6 +132,14 @@ document.addEventListener('DOMContentLoaded', () => {
         chatInput.style.height = (chatInput.scrollHeight) + 'px';
     });
 
+    // Enter to send (Shift + Enter for new line)
+    chatInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleChatSubmit(e);
+        }
+    });
+
     // Event Listeners
     chatForm.addEventListener('submit', handleChatSubmit);
     refreshBtn.addEventListener('click', fetchModels);
