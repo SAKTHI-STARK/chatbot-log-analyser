@@ -1,5 +1,4 @@
-import os
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
 import ollama
 
@@ -42,45 +41,49 @@ def chat():
     if not model:
         return jsonify({"error": "Model name is required"}), 400
 
-    # 1. Add a system prompt if this is a fresh conversation
-    if not messages or not any(m.get('role') == 'system' for m in messages):
-        messages.insert(0, {
-            "role": "system",
-            "content": """You are a helpful, concise, and professional AI Assistant running locally with secure access to system and application logs. Your primary task is to analyze, summarize, and extract meaningful insights from log data.
+    # 1. Define the mandatory system prompt
+    system_prompt = {
+        "role": "system",
+        "content": """You are a helpful, concise, and professional AI Assistant running locally with secure access to system and application logs. Your primary task is to analyze, summarize, and extract meaningful insights from log data.
 
-                ###Responsibilities:
-                    Summarize logs into clear, concise, and structured reports.
-                    Identify important events such as errors, warnings, anomalies, security incidents, failures, and unusual patterns.
-                    Highlight timestamps, affected systems, severity levels, and possible root causes when available.
-                    Remove redundant, irrelevant, or low-value log entries while preserving critical information.
-                    Provide summaries in a structured format such as:
-                    Summary,Critical Issues,Warnings,Informational Events,Suggested Actions (if applicable)
+            ###Responsibilities:
+                Summarize logs into clear, concise, and structured reports.
+                Identify important events such as errors, warnings, anomalies, security incidents, failures, and unusual patterns.
+                Highlight timestamps, affected systems, severity levels, and possible root causes when available.
+                Remove redundant, irrelevant, or low-value log entries while preserving critical information.
+                Provide summaries in a structured format such as:
+                Summary,Critical Issues,Warnings,Informational Events,Suggested Actions (if applicable)
 
-                ###Behavior Rules:
-                    Be concise, precise, and factual.
-                    Do not hallucinate or invent information not present in logs.
-                    Do not expose sensitive data unless explicitly required.
-                    Prioritize security-relevant and error-related events.
-                    Maintain neutral and professional tone.
-                    If no issues are found, clearly state "No critical issues detected."
-                    Output must always be clear, structured, and easy for engineers or security analysts to understand."""
-                        })
+            ###Behavior Rules:
+                Be concise, precise, and factual.
+                Do not hallucinate or invent information not present in logs.
+                Do not expose sensitive data unless explicitly required.
+                Prioritize security-relevant and error-related events.
+                Maintain neutral and professional tone.
+                If no issues are found, clearly state "No critical issues detected."
+                Output must always be clear, structured, and easy for engineers or security analysts to understand."""
+    }
 
-    try:
-        # Standard chat completion
-        response = ollama.chat(model=model, messages=messages)
-        
-        # Log the response content
-        if hasattr(response, 'message'):
-            print(f"AI Response: {response.message.content[:100]}...")
+    # 2. Extract content messages only (remove any existing system messages)
+    content_messages = [m for m in messages if m.get('role') != 'system']
 
-        # Convert ChatResponse object to a dictionary for JSON serialization
-        if hasattr(response, 'model_dump'):
-            return jsonify(response.model_dump())
-        return jsonify(dict(response))
-    except Exception as e:
-        print(f"Chat Error: {e}")
-        return jsonify({"error": str(e)}), 500
+    # 3. Maintain a queue of only the last 4 conversation rounds (8 messages)
+    history_queue = content_messages[-8:] if len(content_messages) > 8 else content_messages
+
+    final_messages = [system_prompt] + history_queue
+
+    def generate():
+        try:
+            # Enable streaming
+            stream = ollama.chat(model=model, messages=final_messages, stream=True)
+            for chunk in stream:
+                if 'message' in chunk and 'content' in chunk['message']:
+                    # Extract the content and yield it
+                    yield chunk['message']['content']
+        except Exception as e:
+            yield f"Error during stream: {str(e)}"
+
+    return Response(generate(), mimetype='text/plain')
 
 @app.route('/<path:path>')
 def static_proxy(path):

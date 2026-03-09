@@ -54,21 +54,19 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // 2. Chat Logic
-    const addMessage = (role, content) => {
+    const addMessage = (role, content = '') => {
         const messageDiv = document.createElement('div');
         messageDiv.className = `message ${role} glass-card animate-fade-in`;
 
-        // Basic Markdown-ish line break handling
-        const formattedContent = escapeHTML(content).replace(/\n/g, '<br>');
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'message-content';
+        contentDiv.innerHTML = content ? escapeHTML(content).replace(/\n/g, '<br>') : '';
 
-        messageDiv.innerHTML = `
-            <div class="message-content">
-                ${formattedContent}
-            </div>
-        `;
-
+        messageDiv.appendChild(contentDiv);
         chatMessages.appendChild(messageDiv);
         chatMessages.scrollTop = chatMessages.scrollHeight;
+
+        return contentDiv; // Return for streaming updates
     };
 
     const handleChatSubmit = async (e) => {
@@ -81,21 +79,13 @@ document.addEventListener('DOMContentLoaded', () => {
         // Add user message to UI
         addMessage('user', userInput);
         chatInput.value = '';
-        chatInput.style.height = 'auto'; // Reset height
+        chatInput.style.height = 'auto';
 
-        // Prepare API request
         const messages = [...chatHistory, { role: 'user', content: userInput }];
         chatHistory = messages;
 
         isProcessing = true;
         sendBtn.disabled = true;
-
-        // Add a "Thinking..." indicator
-        const typingIndicator = document.createElement('div');
-        typingIndicator.className = 'message assistant glass-card typing-indicator-msg';
-        typingIndicator.innerHTML = '<div class="typing-dots"><span>.</span><span>.</span><span>.</span></div>';
-        chatMessages.appendChild(typingIndicator);
-        chatMessages.scrollTop = chatMessages.scrollHeight;
 
         try {
             const response = await fetch('/api/chat', {
@@ -104,21 +94,31 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({ model: selectedModel, messages })
             });
 
-            const data = await response.json();
+            if (!response.ok) throw new Error('Network response was not ok');
 
-            // Remove typing indicator
-            chatMessages.removeChild(typingIndicator);
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
 
-            if (data.message && data.message.content) {
-                const aiContent = data.message.content;
-                addMessage('assistant', aiContent);
-                chatHistory.push({ role: 'assistant', content: aiContent });
-            } else if (data.error) {
-                addMessage('assistant', `Error: ${data.error}`);
+            // Create AI message container
+            const aiContentDiv = addMessage('assistant');
+            let aiFullContent = '';
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+
+                const chunk = decoder.decode(value, { stream: true });
+                aiFullContent += chunk;
+
+                // Update UI in real-time
+                aiContentDiv.innerHTML = escapeHTML(aiFullContent).replace(/\n/g, '<br>');
+                chatMessages.scrollTop = chatMessages.scrollHeight;
             }
+
+            chatHistory.push({ role: 'assistant', content: aiFullContent });
+
         } catch (err) {
             console.error('Chat error:', err);
-            chatMessages.removeChild(typingIndicator);
             addMessage('assistant', 'Sorry, I encountered an error communicating with Ollama.');
         } finally {
             isProcessing = false;
@@ -130,6 +130,14 @@ document.addEventListener('DOMContentLoaded', () => {
     chatInput.addEventListener('input', () => {
         chatInput.style.height = 'auto';
         chatInput.style.height = (chatInput.scrollHeight) + 'px';
+    });
+
+    // Enter to send (Shift + Enter for new line)
+    chatInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleChatSubmit(e);
+        }
     });
 
     // Event Listeners
