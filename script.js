@@ -142,7 +142,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const content = document.createElement('div');
         content.className = 'message-content thinking-content';
-        content.innerHTML = '<span class="thinking-text">Querying Wazuh Indexer and analyzing logs</span><span class="thinking-dots"><span>.</span><span>.</span><span>.</span></span>';
+        content.innerHTML = `
+            <div class="thinking-icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/>
+                    <path d="m9 12 2 2 4-4"/>
+                </svg>
+            </div>
+            <span class="thinking-text">Investigating — querying Wazuh and analyzing security data</span>
+            <span class="thinking-dots"><span>.</span><span>.</span><span>.</span></span>
+        `;
 
         div.appendChild(content);
         chatMessages.appendChild(div);
