@@ -1,94 +1,235 @@
-from flask import Flask, request, jsonify, send_from_directory, Response
-from flask_cors import CORS
+import os
+import json
+import logging
 import ollama
+from dotenv import load_dotenv
+from flask import Flask, request, jsonify, Response, send_from_directory
+from flask_cors import CORS
 
-app = Flask(__name__, static_folder='.')
+from wazuh_client import WazuhClient
+from prompts import SYSTEM_PROMPT, WAZUH_SEARCH_TOOL
+
+load_dotenv()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s"
+)
+
+logger = logging.getLogger(__name__)
+
+app = Flask(__name__, static_folder=".")
 CORS(app)
 
+wazuh = WazuhClient()
+
 def get_available_models():
+    """Fetch models available in Ollama"""
     try:
         response = ollama.list()
-        # Handle different response types (Object with 'models' or Dict)
-        models = response.get('models', []) if isinstance(response, dict) else getattr(response, 'models', [])
-        
-        # Determine the name/model key depending on object vs. dict
-        model_names = []
-        for m in models:
-            if hasattr(m, 'model'):
-                model_names.append(m.model)
-            elif isinstance(m, dict):
-                model_names.append(m.get('model') or m.get('name'))
-        return model_names
+        models = response.get("models", []) if isinstance(response, dict) else response.models
+        return [m.get("model") if isinstance(m, dict) else m.model for m in models]
     except Exception as e:
-        print(f"Error fetching models: {e}")
+        logger.error(f"Error fetching models: {e}")
         return []
 
-@app.route('/')
-def index():
-    return send_from_directory('.', 'index.html')
 
-@app.route('/api/models', methods=['GET'])
-def get_models():
-    models = get_available_models()
-    return jsonify({"models": models})
+def wazuh_is_configured():
+    return "YOUR_WAZUH_INDEXER_IP" not in os.getenv("WAZUH_INDEXER_URL")
 
-@app.route('/api/chat', methods=['POST'])
-def chat():
-    data = request.json
-    model = data.get('model')
-    messages = data.get('messages', [])
-    
-    if not model:
-        return jsonify({"error": "Model name is required"}), 400
 
-    # 1. Define the mandatory system prompt
-    system_prompt = {
-        "role": "system",
-        "content": """You are a helpful, concise, and professional AI Assistant running locally with secure access to system and application logs. Your primary task is to analyze, summarize, and extract meaningful insights from log data.
+def get_latest_user_message(messages):
+    """Extract latest user message"""
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            return m.get("content", "")
+    return ""
 
-            ###Responsibilities:
-                Summarize logs into clear, concise, and structured reports.
-                Identify important events such as errors, warnings, anomalies, security incidents, failures, and unusual patterns.
-                Highlight timestamps, affected systems, severity levels, and possible root causes when available.
-                Remove redundant, irrelevant, or low-value log entries while preserving critical information.
-                Provide summaries in a structured format such as:
-                Summary,Critical Issues,Warnings,Informational Events,Suggested Actions (if applicable)
 
-            ###Behavior Rules:
-                Be concise, precise, and factual.
-                Do not hallucinate or invent information not present in logs.
-                Do not expose sensitive data unless explicitly required.
-                Prioritize security-relevant and error-related events.
-                Maintain neutral and professional tone.
-                If no issues are found, clearly state "No critical issues detected."
-                Output must always be clear, structured, and easy for engineers or security analysts to understand."""
-    }
+def limit_query_size(query_body, max_size=10):
+    query_body["size"] = min(query_body.get("size", max_size), max_size)
+    if "sort" not in query_body:
+        query_body["sort"] = [{"timestamp": {"order": "desc"}}]
 
-    # 2. Extract content messages only (remove any existing system messages)
-    content_messages = [m for m in messages if m.get('role') != 'system']
+    return query_body
 
-    # 3. Maintain a queue of only the last 4 conversation rounds (8 messages)
-    history_queue = content_messages[-8:] if len(content_messages) > 8 else content_messages
 
-    final_messages = [system_prompt] + history_queue
+def truncate_text(text, limit=3000):
+    text = str(text)
+    if len(text) > limit:
+        return text[:limit] + "\n... (truncated)"
+    return text
+
+
+def handle_tool_call(tool_call):
+    """Execute LLM tool calls"""
+
+    func_name = tool_call.function.name
+    args = tool_call.function.arguments
+
+    logger.info(f"[Tool] {func_name}")
+    logger.debug(f"[Tool Args] {json.dumps(args, indent=2)}")
+
+    if func_name != "search_wazuh_logs":
+        return f"Unknown tool: {func_name}"
+
+    index = args.get("index", "wazuh-alerts-*")
+    query_body = limit_query_size(args.get("query", {}))
+
+    success, result = wazuh.search_logs(index, query_body)
+
+    logger.info(f"[Wazuh Search] success={success}")
+
+    return result
+
+
+def run_llm_with_tools(model, messages):
+    """Run LLM with tool calling"""
+
+    response = ollama.chat(model=model, messages=messages, tools=[WAZUH_SEARCH_TOOL], stream=False) 
+
+    msg = response.get("message", {}) if isinstance(response, dict) else response.message
+    tool_calls = msg.get("tool_calls", []) if isinstance(msg, dict) else getattr(msg, "tool_calls", [])
+
+    return msg, tool_calls
+
+
+def stream_llm_response(model, messages):
+    """Stream LLM output"""
 
     def generate():
         try:
-            # Enable streaming
-            stream = ollama.chat(model=model, messages=final_messages, stream=True)
+            stream = ollama.chat(model=model, messages=messages, stream=True)
             for chunk in stream:
-                if 'message' in chunk and 'content' in chunk['message']:
-                    # Extract the content and yield it
-                    yield chunk['message']['content']
+                if "message" in chunk and "content" in chunk["message"]:
+                    yield chunk["message"]["content"]
         except Exception as e:
-            yield f"Error during stream: {str(e)}"
+            logger.error(e)
+            yield f"Error: {str(e)}"
 
-    return Response(generate(), mimetype='text/plain')
+    return Response(generate(), mimetype="text/plain")
 
-@app.route('/<path:path>')
+def fallback_wazuh_query():
+    query = {
+        "size": 10,
+        "query": {
+            "range": {
+                "timestamp": {"gte": "now-24h", "lte": "now"}
+            }
+        },
+        "sort": [{"timestamp": {"order": "desc"}}]
+    }
+
+    success, result = wazuh.search_logs("wazuh-alerts-*", query)
+
+    return result if success else "No logs found"
+
+@app.route("/")
+def index():
+    return send_from_directory(".", "index.html")
+
+
+@app.route("/api/models", methods=["GET"])
+def get_models():
+    return jsonify({"models": get_available_models()})
+
+
+@app.route("/api/wazuh/status")
+def wazuh_status():
+    success, msg = wazuh.test_connection()
+    return jsonify({"connected": success, "message": msg})
+
+
+@app.route("/api/wazuh/config", methods=["POST"])
+def update_wazuh_config():
+    global wazuh
+
+    data = request.json or {}
+
+    os.environ["WAZUH_INDEXER_URL"] = data.get("url", "")
+    os.environ["WAZUH_USERNAME"] = data.get("username", "")
+    os.environ["WAZUH_PASSWORD"] = data.get("password", "")
+    os.environ["WAZUH_VERIFY_SSL"] = str(data.get("verify_ssl", False)).lower()
+
+    wazuh = WazuhClient()
+
+    success, msg = wazuh.test_connection()
+
+    return jsonify({"connected": success, "message": msg})
+
+
+@app.route("/api/wazuh/indices")
+def wazuh_indices():
+    success, data = wazuh.get_indices()
+    return jsonify({"indices": data}) if success else jsonify({"error": data}), 500
+
+
+@app.route("/api/chat", methods=["POST"])
+def chat():
+
+    data = request.json or {}
+    model = data.get("model")
+    messages = data.get("messages", [])
+
+    if not model:
+        return jsonify({"error": "Model name required"}), 400
+
+    if not wazuh_is_configured():
+        return Response(
+            "Wazuh Indexer is not configured.",
+            mimetype="text/plain"
+        )
+
+    latest_user_msg = get_latest_user_message(messages)
+
+    history = messages[-8:]
+
+    llm_messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        *history
+    ]
+
+    msg, tool_calls = run_llm_with_tools(model, llm_messages)
+
+    if tool_calls:
+
+        for tc in tool_calls:
+
+            tool_result = handle_tool_call(tc)
+
+            llm_messages.append(msg)
+
+            llm_messages.append({
+                "role": "tool",
+                "content": truncate_text(tool_result)
+            })
+
+        return stream_llm_response(model, llm_messages)
+
+    # fallback query
+    logs = fallback_wazuh_query()
+
+    llm_messages.append({
+        "role": "user",
+        "content": f"Logs from Wazuh:\n\n{logs}\n\nExplain for: {latest_user_msg}"
+    })
+
+    return stream_llm_response(model, llm_messages)
+
+
+@app.route("/<path:path>")
 def static_proxy(path):
-    return send_from_directory('.', path)
+    return send_from_directory(".", path)
 
-if __name__ == '__main__':
-    # Ensure index.html exists or it will error on root access
-    app.run(host='0.0.0.0', port=5000, debug=True)
+
+if __name__ == "__main__":
+
+    logger.info("Starting server http://0.0.0.0:5000")
+
+    if wazuh_is_configured():
+        success, msg = wazuh.test_connection()
+        logger.info(f"Wazuh connection: {msg}")
+    else:
+        logger.warning("Wazuh indexer not configured")
+
+    app.run(host="0.0.0.0", port=5000)

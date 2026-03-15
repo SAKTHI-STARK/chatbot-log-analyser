@@ -2,3 +2,5 @@ flask
 flask-cors
 ollama
 requests
+urllib3
+python-dotenv

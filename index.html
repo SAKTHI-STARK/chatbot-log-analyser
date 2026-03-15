@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>OpenLLM Chat - Premium Ollama Interface</title>
-    <meta name="description" content="A state-of-the-art chatbot interface for running local models via Ollama.">
+    <title>Wazuh Log Analyzer</title>
+    <meta name="description" content="AI-powered Wazuh log analyzer using local LLMs via Ollama.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
@@ -12,22 +12,49 @@
 </head>
 <body class="dark-theme">
     <div class="app-container">
-        <!-- Sidebar for Model Selection and Settings -->
         <aside class="sidebar glass">
             <header class="sidebar-header">
-                <h1>OpenLLM<span>.</span></h1>
+                <h1>Wazuh<span>AI</span></h1>
             </header>
             <div class="sidebar-content">
                 <div class="model-selection">
-                    <label for="model-select">Active Model</label>
+                    <label for="model-select">LLM Model</label>
                     <select id="model-select" class="glass-input">
                         <option value="" disabled selected>Loading models...</option>
                     </select>
                 </div>
                 <button id="refresh-models" class="secondary-btn glass-btn">Refresh Models</button>
+
+                <div class="wazuh-settings">
+                    <div class="section-divider"></div>
+                    <h3 class="section-title">Wazuh Indexer</h3>
+
+                    <div class="wazuh-status-bar">
+                        <span id="wazuh-status-dot" class="dot offline"></span>
+                        <span id="wazuh-status-text" class="wazuh-status-label">Not connected</span>
+                    </div>
+
+                    <div class="wazuh-fields">
+                        <label for="wazuh-url">Indexer URL</label>
+                        <input id="wazuh-url" type="text" class="glass-input" placeholder="https://192.168.1.100:9200">
+
+                        <label for="wazuh-user">Username</label>
+                        <input id="wazuh-user" type="text" class="glass-input" placeholder="admin">
+
+                        <label for="wazuh-pass">Password</label>
+                        <input id="wazuh-pass" type="password" class="glass-input" placeholder="password">
+
+                        <div class="ssl-toggle">
+                            <input id="wazuh-ssl" type="checkbox">
+                            <label for="wazuh-ssl">Verify SSL</label>
+                        </div>
+                    </div>
+
+                    <button id="wazuh-connect-btn" class="glass-btn wazuh-connect-btn">Connect</button>
+                </div>
             </div>
+
             <footer class="sidebar-footer">
-                <p>Powered by Ollama</p>
                 <div class="status-indicator">
                     <span id="connection-status" class="dot"></span>
                     <span id="status-text">Checking Ollama...</span>
@@ -35,21 +62,24 @@
             </footer>
         </aside>
 
-        <!-- Main Chat Interface -->
         <main class="chat-main">
-            <!-- Chat Messages Display Area -->
             <div id="chat-messages" class="chat-messages">
                 <div class="welcome-message">
-                    <h2>Hello, I'm your local AI.</h2>
-                    <p>Select a model from the sidebar and start a conversation.</p>
+                    <h2>Wazuh Log Analyzer</h2>
+                    <p>Connect your Wazuh Indexer, then ask about your logs in plain English.</p>
+                    <div class="quick-actions">
+                        <button class="quick-action-btn" data-prompt="Show me recent alerts">Recent Alerts</button>
+                        <button class="quick-action-btn" data-prompt="Any critical issues in the last 24 hours?">Critical Issues</button>
+                        <button class="quick-action-btn" data-prompt="Show failed login attempts">Failed Logins</button>
+                        <button class="quick-action-btn" data-prompt="Which agents have the most alerts?">Top Agents</button>
+                    </div>
                 </div>
             </div>
 
-            <!-- Chat Input Controls -->
             <div class="chat-input-area glass">
                 <form id="chat-form" class="chat-form">
                     <div class="input-wrapper glass-input">
-                        <textarea id="user-input" placeholder="Type your message here..." rows="1"></textarea>
+                        <textarea id="user-input" placeholder="Ask about your logs..." rows="1"></textarea>
                         <button type="submit" id="send-btn" class="primary-btn pulse-on-hover" disabled>
                             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
                         </button>
@@ -59,7 +89,6 @@
         </main>
     </div>
 
-    <!-- Script imports -->
     <script src="script.js"></script>
 </body>
 </html>
